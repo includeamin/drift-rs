@@ -341,6 +341,11 @@ Documents are converted to a JSON value tree, which loses a few things:
   Empty documents are skipped, and a single document reads as itself. Documents
   are matched by position: adding one at the front changes every later one, and
   a file going from one document to two reads as a change of the whole root.
+  Pass `--yaml-documents` (or `ParseOptions { yaml_documents: true, .. }`) to
+  read every file as a list, so that becomes a single addition. Paths then start
+  with `/0` even for one document, and a patch made this way must be applied
+  with the flag too. As with any list, `drift merge` needs `--array-key` when
+  the two sides change documents and their number differs.
   `drift patch` and `drift merge` write the documents back separately, but
   write them fresh, so comments in a multi-document file are not kept.
 - **Depth:** JSON, YAML and XML documents nested more than 128 levels deep are

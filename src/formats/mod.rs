@@ -80,6 +80,10 @@ pub struct ParseOptions {
     /// XML only: always represent child elements as arrays, even a single one,
     /// so a list with one entry keeps its shape instead of reading as a scalar.
     pub xml_arrays: bool,
+    /// YAML only: always read the text as a list of documents, even a single
+    /// one, so adding a second document is one addition and not a change of the
+    /// whole root. Write the result with [`dump_like_with`] and these options.
+    pub yaml_documents: bool,
 }
 
 /// What the source document knew that JSON cannot express.
@@ -113,7 +117,7 @@ pub fn parse_with(
     let mut hints = Hints::default();
     let value = match format {
         Format::Json => serde_json::from_str(text).map_err(|e| error(&e))?,
-        Format::Yaml => yaml(text, &mut hints).map_err(|e| error(&e))?,
+        Format::Yaml => yaml(text, options, &mut hints).map_err(|e| error(&e))?,
         Format::Toml => toml(text, &mut hints).map_err(|e| error(&e))?,
         Format::Xml => xml(text, options).map_err(|e| error(&e))?,
     };
@@ -190,12 +194,33 @@ pub fn dump_like(
     format: Format,
     compact: bool,
 ) -> Result<String, DriftError> {
-    if let Some(text) = edit_in_place(original, new, format) {
+    dump_like_with(original, new, format, compact, &ParseOptions::default())
+}
+
+/// Like [`dump_like`], for a value read with `options`.
+///
+/// With [`ParseOptions::yaml_documents`], `new` is a list of documents. A
+/// single document that stays single is still edited in place, keeping its
+/// comments; otherwise the documents are written out separately.
+pub fn dump_like_with(
+    original: &str,
+    new: &Value,
+    format: Format,
+    compact: bool,
+    options: &ParseOptions,
+) -> Result<String, DriftError> {
+    if format == Format::Yaml && options.yaml_documents {
+        let single = parse_with(original, format, &ParseOptions::default())
+            .is_ok_and(|(_, hints)| !hints.yaml_documents);
+        if let (true, Some([document])) = (single, new.as_array().map(Vec::as_slice)) {
+            return dump_like(original, document, format, compact);
+        }
+        // Editing in place here could write one list where there should be
+        // several documents, so write them fresh.
+    } else if let Some(text) = edit_in_place(original, new, format) {
         return Ok(text);
     }
-    let hints = parse_with(original, format, &ParseOptions::default())
-        .map(|(_, hints)| hints)
-        .unwrap_or_default();
+    let hints = parse_with(original, format, options).map(|(_, hints)| hints).unwrap_or_default();
     dump_with(new, format, compact, &hints)
 }
 
@@ -261,7 +286,7 @@ mod yaml_fmt;
 #[cfg(feature = "yaml-comments")]
 mod yaml_preserve;
 
-format_adapters!("yaml", yaml_fmt, "YAML"; yaml(hints: &mut Hints), yaml_dump(hints: &Hints));
+format_adapters!("yaml", yaml_fmt, "YAML"; yaml(options: &ParseOptions, hints: &mut Hints), yaml_dump(hints: &Hints));
 format_adapters!("toml", toml_fmt, "TOML"; toml(hints: &mut Hints), toml_dump(hints: &Hints));
 format_adapters!("xml", xml_fmt, "XML"; xml(options: &ParseOptions), xml_dump());
 
@@ -383,7 +408,7 @@ mod tests {
         let xml = "<r><item>1</item></r>";
         let default = parse(xml, Format::Xml).unwrap();
         assert_eq!(default["r"]["item"], "1");
-        let options = ParseOptions { xml_arrays: true };
+        let options = ParseOptions { xml_arrays: true, ..Default::default() };
         let (listed, _) = parse_with(xml, Format::Xml, &options).unwrap();
         assert_eq!(listed["r"]["item"], serde_json::json!(["1"]));
         // The list shape round-trips.
