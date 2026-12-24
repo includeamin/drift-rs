@@ -336,6 +336,13 @@ Documents are converted to a JSON value tree, which loses a few things:
   reads back as a scalar. Pass `--xml-arrays` (or
   `ParseOptions { xml_arrays: true }`) to always read children as arrays, which
   keeps the shape stable across versions of a document.
+- **YAML with several documents:** a file with `---` separated documents reads
+  as a list of them, so paths start with the document's position (`/1/spec`).
+  Empty documents are skipped, and a single document reads as itself. Documents
+  are matched by position: adding one at the front changes every later one, and
+  a file going from one document to two reads as a change of the whole root.
+  `drift patch` and `drift merge` write the documents back separately, but
+  write them fresh, so comments in a multi-document file are not kept.
 - **Depth:** JSON, YAML and XML documents nested more than 128 levels deep are
   rejected with a `recursion limit exceeded` error.
 - **TOML:** datetimes and `nan`/`inf`/`-inf` become JSON strings, since JSON has

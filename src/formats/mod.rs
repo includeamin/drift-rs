@@ -88,12 +88,14 @@ pub struct ParseOptions {
 /// read, patched and written back would otherwise turn them into quoted
 /// strings. The paths where they were found are kept here, and [`dump_with`]
 /// uses them to write those values back as their original type.
-// Only the TOML module reads these.
-#[cfg_attr(not(feature = "toml"), allow(dead_code))]
+// Only the TOML and YAML modules read these.
+#[cfg_attr(not(all(feature = "toml", feature = "yaml")), allow(dead_code))]
 #[derive(Debug, Clone, Default)]
 pub struct Hints {
     datetimes: BTreeSet<String>,
     special_floats: BTreeSet<String>,
+    /// The YAML text held several `---` separated documents, read as a list.
+    yaml_documents: bool,
 }
 
 /// Parses `text` as `format` into a JSON value tree.
@@ -111,7 +113,7 @@ pub fn parse_with(
     let mut hints = Hints::default();
     let value = match format {
         Format::Json => serde_json::from_str(text).map_err(|e| error(&e))?,
-        Format::Yaml => yaml(text).map_err(|e| error(&e))?,
+        Format::Yaml => yaml(text, &mut hints).map_err(|e| error(&e))?,
         Format::Toml => toml(text, &mut hints).map_err(|e| error(&e))?,
         Format::Xml => xml(text, options).map_err(|e| error(&e))?,
     };
@@ -137,7 +139,7 @@ pub fn dump_with(
     match format {
         Format::Json if compact => serde_json::to_string(value).map_err(|e| error(&e)),
         Format::Json => serde_json::to_string_pretty(value).map_err(|e| error(&e)),
-        Format::Yaml => yaml_dump(value).map_err(|e| error(&e)),
+        Format::Yaml => yaml_dump(value, hints).map_err(|e| error(&e)),
         Format::Toml => toml_dump(value, hints).map_err(|e| error(&e)),
         Format::Xml => xml_dump(value).map_err(|e| error(&e)),
     }
@@ -259,7 +261,7 @@ mod yaml_fmt;
 #[cfg(feature = "yaml-comments")]
 mod yaml_preserve;
 
-format_adapters!("yaml", yaml_fmt, "YAML"; yaml(), yaml_dump());
+format_adapters!("yaml", yaml_fmt, "YAML"; yaml(hints: &mut Hints), yaml_dump(hints: &Hints));
 format_adapters!("toml", toml_fmt, "TOML"; toml(hints: &mut Hints), toml_dump(hints: &Hints));
 format_adapters!("xml", xml_fmt, "XML"; xml(options: &ParseOptions), xml_dump());
 
