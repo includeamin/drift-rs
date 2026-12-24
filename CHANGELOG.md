@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.27.0] - 2026-12-24
+- feat: read and write YAML files with several documents (#26)
+
+
 ## [0.26.0] - 2026-11-22
 - test: cover merge --compact, -o, TOML, XML and nested conflicts
 - docs: correct and extend the merge documentation
