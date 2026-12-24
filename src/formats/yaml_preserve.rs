@@ -41,7 +41,10 @@ pub(super) fn edit(original: &str, new: &Value) -> Result<String> {
 
 fn attempt(original: &str, new: &Value, lists: Lists) -> Result<String> {
     let options = ParseOptions::default();
-    let (old, _) = parse_with(original, Format::Yaml, &options).map_err(|e| e.to_string())?;
+    let (old, hints) = parse_with(original, Format::Yaml, &options).map_err(|e| e.to_string())?;
+    if hints.yaml_documents {
+        return Err("a file with several documents cannot be edited in place".into());
+    }
     let file = YamlFile::from_str(original).map_err(|e| e.to_string())?;
     let document = file.document().ok_or("the file has no document")?;
     match (&old, new) {
