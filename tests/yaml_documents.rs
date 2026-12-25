@@ -94,3 +94,95 @@ fn diff_then_patch_round_trips_a_multi_document_file() {
         parse(&fs::read_to_string(&new).unwrap(), Format::Yaml).unwrap()
     );
 }
+
+/// Runs `drift` and returns its stdout, failing the test if it did not succeed.
+fn drift(args: &[&str]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_drift")).args(args).output().unwrap();
+    assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn path_of(name: &str, contents: &str) -> String {
+    scratch(name, contents).to_string_lossy().into_owned()
+}
+
+const ONE: &str = "kind: Deployment\nreplicas: 2\n";
+
+#[test]
+fn the_flag_reports_an_added_document_as_one_addition() {
+    let old = path_of("flag-old.yaml", ONE);
+    let new = path_of("flag-new.yaml", TWO);
+    let out = drift(&["diff", "--yaml-documents", &old, &new]);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&out).unwrap(),
+        json!([{"op": "add", "path": "/1", "value": {"kind": "Service", "port": 80}}])
+    );
+}
+
+#[test]
+fn patching_with_the_flag_adds_a_separate_document() {
+    for (name, original) in [("add-map.yaml", ONE), ("add-list.yaml", "- 1\n- 2\n")] {
+        let file = path_of(name, original);
+        let change = path_of(
+            &format!("{name}.json"),
+            r#"[{"op": "add", "path": "/1", "value": {"kind": "Service"}}]"#,
+        );
+        drift(&["patch", "--yaml-documents", "--in-place", &file, &change]);
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("\n---\n"), "{name}: {text}");
+        assert_eq!(parse(&text, Format::Yaml).unwrap().as_array().map(Vec::len), Some(2));
+    }
+}
+
+#[test]
+fn patching_a_single_document_with_the_flag_keeps_its_comments() {
+    let file = path_of("comment.yaml", "# keep me\nkind: Deployment\nreplicas: 2 # and me\n");
+    let change =
+        path_of("comment.json", r#"[{"op": "replace", "path": "/0/replicas", "value": 3}]"#);
+    drift(&["patch", "--yaml-documents", "--in-place", &file, &change]);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "# keep me\nkind: Deployment\nreplicas: 3 # and me\n"
+    );
+}
+
+#[test]
+fn merging_with_the_flag_writes_separate_documents() {
+    let base = path_of("base.yaml", ONE);
+    let ours = path_of("ours.yaml", &ONE.replace("replicas: 2", "replicas: 3"));
+    let theirs = path_of("theirs.yaml", TWO);
+    // Like any list, documents need a key to merge when their number changes.
+    let out = drift(&["merge", "--yaml-documents", "--array-key", "kind", &base, &ours, &theirs]);
+    assert!(out.contains("\n---\n"), "{out}");
+    assert_eq!(
+        parse(&out, Format::Yaml).unwrap(),
+        json!([{"kind": "Deployment", "replicas": 3}, {"kind": "Service", "port": 80}])
+    );
+}
+
+#[test]
+fn merging_documents_without_a_key_reports_a_conflict() {
+    let base = path_of("nokey-base.yaml", ONE);
+    let ours = path_of("nokey-ours.yaml", &ONE.replace("replicas: 2", "replicas: 3"));
+    let theirs = path_of("nokey-theirs.yaml", TWO);
+    let out = Command::new(env!("CARGO_BIN_EXE_drift"))
+        .args(["merge", "--yaml-documents", &base, &ours, &theirs])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("conflicts"));
+}
+
+#[test]
+fn every_reading_command_accepts_the_flag() {
+    let old = path_of("all-old.yaml", ONE);
+    let new = path_of("all-new.yaml", TWO);
+    let change = path_of("all.json", &drift(&["diff", "--yaml-documents", &old, &new]));
+    assert!(drift(&["paths", "--yaml-documents", &old]).contains("/0/kind"));
+    let _ = Command::new(env!("CARGO_BIN_EXE_drift"))
+        .args(["check", "--yaml-documents", &old, &old])
+        .status()
+        .map(|status| assert!(status.success()));
+    assert!(drift(&["invert", "--yaml-documents", &old, &change]).contains("remove"));
+    assert!(drift(&["compose", "--yaml-documents", &old, &change]).contains("/1"));
+}

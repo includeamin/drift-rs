@@ -46,7 +46,7 @@ pub fn read(path: &str) -> Result<String, Box<dyn std::error::Error>> {
 pub fn load(
     path: &str,
     format: formats::Format,
-    xml_arrays: bool,
+    options: &formats::ParseOptions,
 ) -> Result<(Value, formats::Hints), Box<dyn std::error::Error>> {
-    Ok(formats::parse_with(&read(path)?, format, &formats::ParseOptions { xml_arrays })?)
+    Ok(formats::parse_with(&read(path)?, format, options)?)
 }

@@ -7,15 +7,23 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::Hints;
+use super::{Hints, ParseOptions};
 
-pub(super) fn parse(text: &str, hints: &mut Hints) -> Result<Value, String> {
+pub(super) fn parse(
+    text: &str,
+    options: &ParseOptions,
+    hints: &mut Hints,
+) -> Result<Value, String> {
     let mut documents = Vec::new();
     for document in serde_yaml::Deserializer::from_str(text) {
         documents.push(Value::deserialize(document).map_err(|e| e.to_string())?);
     }
-    if documents.len() > 1 {
+    if options.yaml_documents || documents.len() > 1 {
         documents.retain(|document| !document.is_null());
+    }
+    if options.yaml_documents {
+        hints.yaml_documents = true;
+        return Ok(Value::Array(documents));
     }
     Ok(match documents.len() {
         0 => Value::Null,

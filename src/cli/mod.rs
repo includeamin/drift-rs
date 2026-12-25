@@ -53,6 +53,9 @@ struct DiffArgs {
     /// XML: always read child elements as arrays, even a single one
     #[arg(long)]
     xml_arrays: bool,
+    /// YAML: always read the file as a list of documents, even a single one
+    #[arg(long)]
+    yaml_documents: bool,
     #[arg(long = "path")]
     paths: Vec<String>,
     #[arg(long = "field")]
@@ -120,6 +123,9 @@ struct MergeArgs {
     /// XML: always read child elements as arrays, even a single one
     #[arg(long)]
     xml_arrays: bool,
+    /// YAML: always read the file as a list of documents, even a single one
+    #[arg(long)]
+    yaml_documents: bool,
     #[command(flatten)]
     output: OutputArgs,
 }
@@ -139,6 +145,9 @@ struct PatchArgs {
     /// XML: always read child elements as arrays, even a single one
     #[arg(long)]
     xml_arrays: bool,
+    /// YAML: always read the file as a list of documents, even a single one
+    #[arg(long)]
+    yaml_documents: bool,
     #[command(flatten)]
     output: OutputArgs,
 }
@@ -162,6 +171,9 @@ struct PathsArgs {
     /// XML: always read child elements as arrays, even a single one
     #[arg(long)]
     xml_arrays: bool,
+    /// YAML: always read the file as a list of documents, even a single one
+    #[arg(long)]
+    yaml_documents: bool,
     #[command(flatten)]
     output: OutputArgs,
 }
@@ -174,6 +186,9 @@ struct CheckArgs {
     /// XML: always read child elements as arrays, even a single one
     #[arg(long)]
     xml_arrays: bool,
+    /// YAML: always read the file as a list of documents, even a single one
+    #[arg(long)]
+    yaml_documents: bool,
     #[command(flatten)]
     output: OutputArgs,
 }
@@ -191,6 +206,9 @@ struct InvertArgs {
     /// XML: always read child elements as arrays, even a single one
     #[arg(long)]
     xml_arrays: bool,
+    /// YAML: always read the file as a list of documents, even a single one
+    #[arg(long)]
+    yaml_documents: bool,
     #[command(flatten)]
     output: OutputArgs,
 }
@@ -210,6 +228,9 @@ struct ComposeArgs {
     /// XML: always read child elements as arrays, even a single one
     #[arg(long)]
     xml_arrays: bool,
+    /// YAML: always read the file as a list of documents, even a single one
+    #[arg(long)]
+    yaml_documents: bool,
     /// Match array items by this field (repeatable) when working out the result
     #[arg(long = "array-key")]
     array_keys: Vec<String>,
@@ -643,8 +664,10 @@ fn cmd_diff(args: DiffArgs) -> Result<i32, Box<dyn std::error::Error>> {
         let (diff_operations, old) = if delegate {
             (diff_files(Path::new(&args.old), Path::new(&args.new))?, None)
         } else {
-            let old = load(&args.old, format, args.xml_arrays)?.0;
-            let new = load(&args.new, format, args.xml_arrays)?.0;
+            let old =
+                load(&args.old, format, &parse_options(args.xml_arrays, args.yaml_documents))?.0;
+            let new =
+                load(&args.new, format, &parse_options(args.xml_arrays, args.yaml_documents))?.0;
             let options =
                 args.array_keys.iter().fold(DiffOptions::new(), |o, key| o.array_key(key));
             let options =
@@ -679,15 +702,20 @@ fn read_patch(path: &str) -> Result<Vec<Delta>, Box<dyn std::error::Error>> {
     Ok(serde_json::from_str(&text)?)
 }
 
+fn parse_options(xml_arrays: bool, yaml_documents: bool) -> drift::formats::ParseOptions {
+    drift::formats::ParseOptions { xml_arrays, yaml_documents }
+}
+
 fn cmd_patch(args: PatchArgs) -> Result<i32, Box<dyn std::error::Error>> {
     let format = resolve(args.format, &args.document);
     // Keep the original text: TOML is edited in place so its comments survive.
     let original = read(&args.document)?;
-    let options = drift::formats::ParseOptions { xml_arrays: args.xml_arrays };
+    let options = parse_options(args.xml_arrays, args.yaml_documents);
     let (document, _) = drift::formats::parse_with(&original, format, &options)?;
     let result = patch(document, &read_patch(&args.patch)?)?;
     let destination = if args.in_place { Some(args.document) } else { args.output.output };
-    let text = drift::formats::dump_like(&original, &result, format, args.output.compact)?;
+    let text =
+        drift::formats::dump_like_with(&original, &result, format, args.output.compact, &options)?;
     write_output(text, &destination)?;
     Ok(0)
 }
@@ -701,7 +729,7 @@ fn cmd_merge(args: MergeArgs) -> Result<i32, Box<dyn std::error::Error>> {
     }
     let format = resolve(args.format, &args.base);
     let base_text = read(&args.base)?;
-    let options = drift::formats::ParseOptions { xml_arrays: args.xml_arrays };
+    let options = parse_options(args.xml_arrays, args.yaml_documents);
     let (base, _) = drift::formats::parse_with(&base_text, format, &options)?;
     let (ours, _) = drift::formats::parse_with(&read(&args.ours)?, format, &options)?;
     let (theirs, _) = drift::formats::parse_with(&read(&args.theirs)?, format, &options)?;
@@ -716,7 +744,13 @@ fn cmd_merge(args: MergeArgs) -> Result<i32, Box<dyn std::error::Error>> {
     }
     match merge_with(&base, &ours, &theirs, &merge_options) {
         Merged::Clean(value) => {
-            let text = drift::formats::dump_like(&base_text, &value, format, args.output.compact)?;
+            let text = drift::formats::dump_like_with(
+                &base_text,
+                &value,
+                format,
+                args.output.compact,
+                &options,
+            )?;
             write_output(text, &args.output.output)?;
             Ok(0)
         }
@@ -734,7 +768,12 @@ fn cmd_merge(args: MergeArgs) -> Result<i32, Box<dyn std::error::Error>> {
 }
 
 fn cmd_paths(args: PathsArgs) -> Result<i32, Box<dyn std::error::Error>> {
-    let document = load(&args.document, resolve(args.format, &args.document), args.xml_arrays)?.0;
+    let document = load(
+        &args.document,
+        resolve(args.format, &args.document),
+        &parse_options(args.xml_arrays, args.yaml_documents),
+    )?
+    .0;
     let paths = drift::list_json_paths(
         &document,
         args.include_root,
@@ -752,8 +791,8 @@ fn cmd_paths(args: PathsArgs) -> Result<i32, Box<dyn std::error::Error>> {
 
 fn cmd_check(args: CheckArgs) -> Result<i32, Box<dyn std::error::Error>> {
     let format = resolve(args.format, &args.old);
-    let old = load(&args.old, format, args.xml_arrays)?.0;
-    let new = load(&args.new, format, args.xml_arrays)?.0;
+    let old = load(&args.old, format, &parse_options(args.xml_arrays, args.yaml_documents))?.0;
+    let new = load(&args.new, format, &parse_options(args.xml_arrays, args.yaml_documents))?.0;
     let operations = diff(&new, &old);
     let ok = patch(old, &operations)? == new;
     write_output(
@@ -767,7 +806,8 @@ fn cmd_check(args: CheckArgs) -> Result<i32, Box<dyn std::error::Error>> {
 
 fn cmd_invert(args: InvertArgs) -> Result<i32, Box<dyn std::error::Error>> {
     let format = resolve(args.format, &args.document);
-    let (document, _) = load(&args.document, format, args.xml_arrays)?;
+    let (document, _) =
+        load(&args.document, format, &parse_options(args.xml_arrays, args.yaml_documents))?;
     let undo = invert(&document, &read_patch(&args.patch)?)?;
     write_output(patch_text(&undo, args.output.compact)?, &args.output.output)?;
     Ok(0)
@@ -775,7 +815,8 @@ fn cmd_invert(args: InvertArgs) -> Result<i32, Box<dyn std::error::Error>> {
 
 fn cmd_compose(args: ComposeArgs) -> Result<i32, Box<dyn std::error::Error>> {
     let format = resolve(args.format, &args.document);
-    let (document, _) = load(&args.document, format, args.xml_arrays)?;
+    let (document, _) =
+        load(&args.document, format, &parse_options(args.xml_arrays, args.yaml_documents))?;
     let mut operations = Vec::new();
     for patch_path in &args.patches {
         operations.extend(read_patch(patch_path)?);
