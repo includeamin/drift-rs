@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.28.0] - 2026-12-25
+- feat: add --yaml-documents to always read YAML as a list of documents (#27)
+
+
 ## [0.27.0] - 2026-12-24
 - feat: read and write YAML files with several documents (#26)
 
